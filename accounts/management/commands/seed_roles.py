@@ -38,6 +38,15 @@ class Command(BaseCommand):
                 'color': '#28a745',
             },
             {
+                'name': 'relationship_manager',
+                'slug': 'relationship_manager',
+                'display_name': 'Relationship Manager',
+                'description': 'Manages assigned customers and supports investments',
+                'level': 40,
+                'is_system': True,
+                'color': '#17a2b8',
+            },
+            {
                 'name': 'customer',
                 'slug': 'customer',
                 'display_name': 'Customer',

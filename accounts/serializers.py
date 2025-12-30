@@ -569,7 +569,7 @@ class UserSerializer(serializers.ModelSerializer):
     role = RoleSerializer(read_only=True)
     permissions = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta: 
         model = User
         fields = [
             'id', 'username', 'email', 'phone', 'phone_verified',
@@ -661,3 +661,61 @@ class SendEmailSerializer(serializers.Serializer):
     
     to = serializers.EmailField()
     params = serializers.DictField()
+
+
+
+class RMAssignmentSerializer(serializers.Serializer):
+    """Assign RM to customer"""
+    customer_id = serializers.IntegerField(required=True)
+    rm_id = serializers.IntegerField(required=True)
+    
+    def validate_customer_id(self, value):
+        try:
+            customer = User.objects.get(id=value, role__slug='customer')
+            return customer
+        except User.DoesNotExist:
+            raise serializers.ValidationError("Customer not found")
+    
+    def validate_rm_id(self, value):
+        try:
+            rm = User.objects.get(id=value, role__slug='relationship_manager')
+            return rm
+        except User.DoesNotExist:
+            raise serializers.ValidationError("Relationship Manager not found")
+
+
+class RMDashboardSerializer(serializers.Serializer):
+    """RM dashboard stats"""
+    total_customers = serializers.IntegerField()
+    active_investments = serializers.IntegerField()
+    pending_kyc = serializers.IntegerField()
+    pending_payments = serializers.IntegerField()
+    open_tickets = serializers.IntegerField()
+    total_investment_value = serializers.DecimalField(max_digits=15, decimal_places=2)
+
+
+class RMCustomerListSerializer(serializers.ModelSerializer):
+    """List customers assigned to RM"""
+    kyc_status_display = serializers.CharField(source='get_kyc_status_display', read_only=True)
+    total_investments = serializers.SerializerMethodField()
+    last_activity = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = User
+        fields = [
+            'id', 'username', 'email', 'phone', 'first_name', 'last_name',
+            'kyc_status', 'kyc_status_display', 'total_investments',
+            'last_activity', 'date_joined', 'is_active'
+        ]
+    
+    def get_total_investments(self, obj):
+        return obj.investments.count()
+    
+    def get_last_activity(self, obj):
+        from django.utils import timezone
+        # Get last login or last investment date
+        last_investment = obj.investments.order_by('-created_at').first()
+        if last_investment:
+            return last_investment.created_at
+        return obj.last_login or obj.date_joined
+

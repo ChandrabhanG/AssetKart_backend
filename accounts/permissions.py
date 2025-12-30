@@ -70,6 +70,30 @@ class IsCustomer(permissions.BasePermission):
             request.user.role and
             request.user.role.slug == 'customer'
         )
+    
+class IsRelationshipManager(permissions.BasePermission):
+    """Check if user is relationship manager"""
+    message = "Only relationship managers can perform this action"
+
+    def has_permission(self, request, view):
+        return (
+            request.user.is_authenticated and
+            request.user.role and
+            request.user.role.slug == 'relationship_manager'
+        )
+
+
+class IsRMOrAdmin(permissions.BasePermission):
+    """Check if user is RM or Admin (commonly used combination)"""
+    message = "Only relationship managers or admins can perform this action"
+
+    def has_permission(self, request, view):
+        return (
+            request.user.is_authenticated and
+            request.user.role and
+            request.user.role.slug in ['relationship_manager', 'admin']
+        )
+
 
 
 class HasAnyPermission(permissions.BasePermission):

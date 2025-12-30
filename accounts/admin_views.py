@@ -18,6 +18,7 @@ from .admin_serializers import (
     AdminUserDetailSerializer,
     AdminUserActionSerializer,
     AdminDashboardStatsSerializer,
+    UserCreateSerializer,
 )
 import logging
 
@@ -44,6 +45,13 @@ class AdminDashboardStatsView(APIView):
                 'total_users': User.objects.count(),
                 'verified_users': User.objects.filter(is_verified=True).count(),
                 'suspended_users': User.objects.filter(is_suspended=True).count(),
+
+                                # 🆕 RM Stats
+                'total_rms': User.objects.filter(role__slug='relationship_manager', is_active=True).count(),
+                'total_customers': User.objects.filter(role__slug='customer', is_active=True).count(),
+                'customers_with_rm': User.objects.filter(role__slug='customer', assigned_rm__isnull=False, is_active=True).count(),
+                'customers_without_rm': User.objects.filter(role__slug='customer', assigned_rm__isnull=True, is_active=True).count(),
+                
                 'pending_kyc': KYC.objects.filter(status__in=['pending', 'under_review']).count(),
                 'approved_kyc': KYC.objects.filter(status='verified').count(),
                 'rejected_kyc': KYC.objects.filter(status='rejected').count(),
@@ -226,4 +234,287 @@ class AdminUserActionView(APIView):
             'success': True,
             'message': message,
             'data': AdminUserDetailSerializer(user).data
+        }, status=status.HTTP_200_OK)
+    
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+from accounts.models import User
+from accounts.admin_serializers import UserUpdateSerializer
+
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])  # Can restrict to admin if needed
+def update_user(request, user_id):
+    """
+    Update user details.
+    """
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return Response({"success": False, "error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+    
+    serializer = UserUpdateSerializer(user, data=request.data, partial=True)  # partial=True allows PATCH
+    if serializer.is_valid():
+        serializer.save()
+        return Response({"success": True, "data": serializer.data}, status=status.HTTP_200_OK)
+    else:
+        return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+    
+   
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+from accounts.models import User
+from accounts.admin_serializers import UserUpdateSerializer
+
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])  # Can restrict to admin if needed
+def update_user(request, user_id):
+    """
+    Update user details.
+    """
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return Response({"success": False, "error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+    
+    serializer = UserUpdateSerializer(user, data=request.data, partial=True)  # partial=True allows PATCH
+    if serializer.is_valid():
+        serializer.save()
+        return Response({"success": True, "data": serializer.data}, status=status.HTTP_200_OK)
+    else:
+        return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+
+
+from rest_framework import status, permissions
+
+class AdminUserCreateAPIView(APIView):
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request):
+        serializer = UserCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "User created successfully",
+                "data": {
+                    "id": user.id,
+                    "first_name": user.first_name,
+                    "last_name": user.last_name,
+                    "email": user.email,
+                    "phone": user.phone,
+                }
+            },
+            status=status.HTTP_201_CREATED
+        )
+    
+
+
+
+# Add these new views at the end of the file
+
+class AdminRMListView(APIView):
+    """
+    GET /api/admin/rms/
+    
+    List all Relationship Managers with customer count
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+    
+    def get(self, request):
+        rms = User.objects.filter(
+            role__slug='relationship_manager',
+            is_active=True
+        ).annotate(
+            customer_count=Count('managed_customers', filter=Q(managed_customers__is_active=True))
+        ).values(
+            'id', 
+            'username', 
+            'first_name', 
+            'last_name', 
+            'email', 
+            'phone',
+            'customer_count',
+            'is_active',
+            'date_joined'
+        ).order_by('-customer_count')
+        
+        return Response({
+            'success': True,
+            'count': len(rms),
+            'data': list(rms)
+        }, status=status.HTTP_200_OK)
+
+
+class AdminRMAssignmentView(APIView):
+    """
+    POST /api/admin/users/{customer_id}/assign-rm/
+    
+    Assign or change RM for a customer
+    
+    Body:
+    {
+        "rm_id": 123
+    }
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+    
+    def post(self, request, customer_id):
+        try:
+            customer = User.objects.get(id=customer_id)
+        except User.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Customer not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Validate that this is a customer
+        if customer.role and customer.role.slug != 'customer':
+            return Response({
+                'success': False,
+                'message': 'Can only assign RM to customers'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        rm_id = request.data.get('rm_id')
+        
+        if not rm_id:
+            return Response({
+                'success': False,
+                'message': 'rm_id is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            rm = User.objects.get(
+                id=rm_id, 
+                role__slug='relationship_manager',
+                is_active=True
+            )
+        except User.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Relationship Manager not found or inactive'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Store old RM for logging
+        old_rm = customer.assigned_rm
+        
+        # Assign RM to customer
+        customer.assigned_rm = rm
+        customer.save(update_fields=['assigned_rm'])
+        
+        if old_rm:
+            logger.info(f"✅ Admin {request.user.username} changed RM for {customer.username} from {old_rm.username} to {rm.username}")
+        else:
+            logger.info(f"✅ Admin {request.user.username} assigned RM {rm.username} to customer {customer.username}")
+        
+        return Response({
+            'success': True,
+            'message': f'RM {rm.username} assigned to customer {customer.username}',
+            'data': {
+                'customer': {
+                    'id': customer.id,
+                    'username': customer.username,
+                    'email': customer.email,
+                    'phone': customer.phone,
+                },
+                'assigned_rm': {
+                    'id': rm.id,
+                    'username': rm.username,
+                    'first_name': rm.first_name,
+                    'last_name': rm.last_name,
+                    'email': rm.email,
+                    'phone': rm.phone,
+                },
+                'previous_rm': {
+                    'id': old_rm.id,
+                    'username': old_rm.username,
+                } if old_rm else None
+            }
+        }, status=status.HTTP_200_OK)
+    
+    def delete(self, request, customer_id):
+        """
+        DELETE /api/admin/users/{customer_id}/assign-rm/
+        
+        Remove RM assignment from customer
+        """
+        try:
+            customer = User.objects.get(id=customer_id)
+        except User.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Customer not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        if not customer.assigned_rm:
+            return Response({
+                'success': False,
+                'message': 'No RM assigned to this customer'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        old_rm = customer.assigned_rm
+        customer.assigned_rm = None
+        customer.save(update_fields=['assigned_rm'])
+        
+        logger.info(f"✅ Admin {request.user.username} removed RM {old_rm.username} from customer {customer.username}")
+        
+        return Response({
+            'success': True,
+            'message': f'RM removed from customer {customer.username}',
+        }, status=status.HTTP_200_OK)
+
+
+class AdminRMCustomersView(APIView):
+    """
+    GET /api/admin/rms/{rm_id}/customers/
+    
+    Get all customers assigned to a specific RM
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+    
+    def get(self, request, rm_id):
+        try:
+            rm = User.objects.get(
+                id=rm_id,
+                role__slug='relationship_manager'
+            )
+        except User.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Relationship Manager not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        customers = User.objects.filter(
+            assigned_rm=rm,
+            is_active=True
+        ).values(
+            'id',
+            'username',
+            'first_name',
+            'last_name',
+            'email',
+            'phone',
+            'kyc_status',
+            'date_joined',
+            'last_login'
+        ).order_by('-date_joined')
+        
+        return Response({
+            'success': True,
+            'rm': {
+                'id': rm.id,
+                'username': rm.username,
+                'first_name': rm.first_name,
+                'last_name': rm.last_name,
+                'email': rm.email,
+            },
+            'customer_count': len(customers),
+            'customers': list(customers)
         }, status=status.HTTP_200_OK)

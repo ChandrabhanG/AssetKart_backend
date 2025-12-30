@@ -61,6 +61,36 @@ class Command(BaseCommand):
         
         self.stdout.write(self.style.SUCCESS(f"✅ Channel Partner: {cp_count} permissions"))
 
+                # Relationship Manager (RM) - Customer & Investment oversight
+        rm_role = Role.objects.get(slug='relationship_manager')
+        rm_perm_codes = [
+            'users.view',
+            'relationship_manager.assign_customers',
+            'relationship_manager.view_customers',
+            'relationship_manager.view_investments',
+            'relationship_manager.follow_up',
+            'investments.view',
+            'investments.view_all',
+            'reports.view',
+        ]
+
+        rm_count = 0
+        for code in rm_perm_codes:
+            try:
+                perm = Permission.objects.get(code_name=code)
+                RolePermission.objects.get_or_create(
+                    role=rm_role,
+                    permission=perm
+                )
+                rm_count += 1
+            except Permission.DoesNotExist:
+                pass
+
+        self.stdout.write(
+            self.style.SUCCESS(f"✅ Relationship Manager: {rm_count} permissions")
+        )
+
+
         # Customer - Basic investment permissions
         customer_role = Role.objects.get(slug='customer')
         customer_perm_codes = [

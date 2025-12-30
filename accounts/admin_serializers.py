@@ -20,6 +20,13 @@ class AdminDashboardStatsSerializer(serializers.Serializer):
     total_users = serializers.IntegerField()
     verified_users = serializers.IntegerField()
     suspended_users = serializers.IntegerField()
+
+       # 🆕 RM Stats
+    total_rms = serializers.IntegerField()
+    total_customers = serializers.IntegerField()
+    customers_with_rm = serializers.IntegerField()
+    customers_without_rm = serializers.IntegerField()
+    
     pending_kyc = serializers.IntegerField()
     approved_kyc = serializers.IntegerField()
     rejected_kyc = serializers.IntegerField()
@@ -39,6 +46,7 @@ class AdminUserListSerializer(serializers.ModelSerializer):
     kyc_status = serializers.SerializerMethodField()
     total_investments = serializers.SerializerMethodField()
     role_name = serializers.SerializerMethodField()
+    assigned_rm_name = serializers.SerializerMethodField()  # 🆕 NEW
     
     class Meta:
         model = User
@@ -46,6 +54,8 @@ class AdminUserListSerializer(serializers.ModelSerializer):
             'id',
             'phone',
             'email',
+            'first_name',
+            'last_name',
             'username',
             'date_of_birth',
             'is_indian',
@@ -55,10 +65,17 @@ class AdminUserListSerializer(serializers.ModelSerializer):
             'profile_completed',
             'kyc_status',
             'role_name',
+            'assigned_rm_name',
             'total_investments',
             'date_joined',
             'last_login',
         ]
+
+    def get_assigned_rm_name(self, obj):
+        """Get assigned RM name for customers"""
+        if obj.assigned_rm:
+            return f"{obj.assigned_rm.first_name} {obj.assigned_rm.last_name}".strip() or obj.assigned_rm.username
+        return None     
     
     def get_kyc_status(self, obj):
         """Get KYC status from compliance.KYC model"""
@@ -82,6 +99,8 @@ class AdminUserDetailSerializer(serializers.ModelSerializer):
     kyc_details = serializers.SerializerMethodField()
     investments = serializers.SerializerMethodField()
     role_details = serializers.SerializerMethodField()
+    assigned_rm_details = serializers.SerializerMethodField()  # 🆕 NEW
+    managed_customers_count = serializers.SerializerMethodField()  # 🆕 NEW (for RMs)
     
     class Meta:
         model = User
@@ -89,6 +108,8 @@ class AdminUserDetailSerializer(serializers.ModelSerializer):
             'id',
             'phone',
             'email',
+            'first_name',
+            'last_name',
             'username',
             'date_of_birth',
             'is_indian',
@@ -101,6 +122,8 @@ class AdminUserDetailSerializer(serializers.ModelSerializer):
             'blocked_at',
             'profile_completed',
             'role_details',
+             'assigned_rm_details',        # 🆕 NEW
+            'managed_customers_count',    # 🆕 NEW
             'kyc_details',
             'investments',
             'date_joined',
@@ -112,6 +135,25 @@ class AdminUserDetailSerializer(serializers.ModelSerializer):
             'country',
             'pincode',
         ]
+
+    def get_assigned_rm_details(self, obj):
+        """Get assigned RM details for customers"""
+        if obj.assigned_rm:
+            return {
+                'id': obj.assigned_rm.id,
+                'username': obj.assigned_rm.username,
+                'first_name': obj.assigned_rm.first_name,
+                'last_name': obj.assigned_rm.last_name,
+                'email': obj.assigned_rm.email,
+                'phone': obj.assigned_rm.phone,
+            }
+        return None
+    
+    def get_managed_customers_count(self, obj):
+        """Get count of customers managed by this RM"""
+        if obj.role and obj.role.slug == 'relationship_manager':
+            return obj.managed_customers.filter(is_active=True).count()
+        return 0     
     
     def get_role_details(self, obj):
         """Get user's role information"""
@@ -283,3 +325,96 @@ class AdminKYCActionSerializer(serializers.Serializer):
                 'rejection_reason': 'Rejection reason is required when rejecting KYC'
             })
         return attrs
+
+class UserUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'first_name',
+            'last_name',
+            'username',
+            'email',
+            'phone',
+            'date_of_birth',
+            'is_indian',
+            'role',
+            'profile_completed',
+            'kyc_status',
+            'is_verified',
+            'is_suspended',
+            'suspended_reason',
+            'is_blocked',
+            'blocked_reason',
+        ]
+        read_only_fields = ['is_verified', 'is_suspended', 'is_blocked']  # if you want admin-only for these
+
+
+def generate_unique_username(first_name):
+    base_username = first_name.strip().lower().replace(" ", "")
+
+    if not base_username:
+        base_username = "user"
+
+    username = base_username
+    counter = 1
+
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+
+    while User.objects.filter(username=username).exists():
+        username = f"{base_username}_{counter}"
+        counter += 1
+
+    return username
+
+class UserCreateSerializer(serializers.ModelSerializer):
+    role = serializers.CharField(required=False, default='customer')  # 🆕 ADD role field
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'first_name',
+            'last_name',
+            'email',
+            'phone',
+            'role'
+        ]
+
+    def validate_email(self, value):
+        if User.objects.filter(email=value).exists():
+            raise serializers.ValidationError("Email already registered")
+        return value
+
+    def validate_phone(self, value):
+        if User.objects.filter(phone=value).exists():
+            raise serializers.ValidationError("Phone number already registered")
+        return value
+
+    def create(self, validated_data):
+        role_slug = validated_data.pop('role', 'customer')  # 🆕 Extract role
+        user = User(**validated_data)
+
+        # ✅ Generate username from first_name
+        user.username = generate_unique_username(user.first_name)
+
+        # Password not required
+        user.set_unusable_password()
+
+        # Defaults
+        user.is_active = True
+        user.is_verified = False
+        user.profile_completed = False
+
+        user.save()
+
+                # 🆕 Assign role
+        try:
+            role = Role.objects.get(slug=role_slug)
+            user.role = role
+            user.save()
+            logger.info(f"✅ Created user {user.username} with role {role.display_name}")
+        except Role.DoesNotExist:
+            logger.warning(f"⚠️ Role {role_slug} not found, user created without role")
+
+        return user

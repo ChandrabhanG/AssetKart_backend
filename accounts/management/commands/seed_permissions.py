@@ -34,6 +34,12 @@ class Command(BaseCommand):
             {'code_name': 'properties.publish', 'name': 'Publish Properties', 'module': 'properties', 'action': 'publish', 'category': 'Property Management'},
             {'code_name': 'properties.manage_documents', 'name': 'Manage Property Documents', 'module': 'properties', 'action': 'manage_documents', 'category': 'Property Management'},
 
+                # Relationship Manager (RM)
+            {'code_name': 'relationship_manager.assign_customers', 'name': 'Assign Customers to RM', 'module': 'relationship_manager', 'action': 'assign_customers', 'category': 'Relationship Management'},
+            {'code_name': 'relationship_manager.view_customers', 'name': 'View Assigned Customers', 'module': 'relationship_manager', 'action': 'view_customers', 'category': 'Relationship Management'},
+            {'code_name': 'relationship_manager.view_investments', 'name': 'View Assigned Investments', 'module': 'relationship_manager', 'action': 'view_investments', 'category': 'Relationship Management'},
+            {'code_name': 'relationship_manager.follow_up', 'name': 'Customer Follow-up', 'module': 'relationship_manager', 'action': 'follow_up', 'category': 'Relationship Management'},
+
             # Investment Management
             {'code_name': 'investments.view', 'name': 'View Investments', 'module': 'investments', 'action': 'view', 'category': 'Investment Management'},
             {'code_name': 'investments.create', 'name': 'Create Investments', 'module': 'investments', 'action': 'create', 'category': 'Investment Management'},

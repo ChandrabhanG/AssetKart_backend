@@ -228,6 +228,8 @@ def list_all_users(request):
         users_data.append({
             'id': user.id,
             'username': user.username,
+            'first_name':user.first_name,
+            'last_name':user.last_name,
             'phone': user.phone,
             'email': user.email,
             'phone_verified': user.phone_verified,

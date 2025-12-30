@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'commissions',
     'compliance',
     'workflows',
+    'relationship_manager',
 ]
 
 
@@ -88,6 +89,8 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
+    
+    # 'DATE_INPUT_FORMATS': ['%Y-%m-%d', '%Y-%m-%dT%H:%M:%S.%fZ', '%Y-%m-%dT%H:%M:%S.%f'],
 }
 
 
@@ -154,6 +157,9 @@ else:
             'NAME': BASE_DIR / 'db.sqlite3',
         }
     }
+
+# Add this if it doesn't exist
+CP_DASHBOARD_URL = 'http://localhost:5173/cp/dashboard'  # or your actual CP dashboard URL
 
 
 # Cache (for OTP storage - using simple in-memory cache for now)
@@ -326,6 +332,7 @@ CP_INVITE_VALIDITY_DAYS = env.int('CP_INVITE_VALIDITY_DAYS', default=30)
 
 
 
+
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = 'smtp.gmail.com'
 EMAIL_PORT = 587
@@ -334,3 +341,8 @@ EMAIL_HOST_USER = 'vasisayed09421@gmail.com'
 EMAIL_HOST_PASSWORD = 'zfwlrmkvnawjhiak'
 
 DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
+
+# ========================================
+# ADMIN NOTIFICATION EMAIL
+# ========================================
+ADMIN_NOTIFICATION_EMAIL = env('ADMIN_NOTIFICATION_EMAIL', default=EMAIL_HOST_USER)

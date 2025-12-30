@@ -5,7 +5,7 @@ from django.utils.safestring import mark_safe
 from django.utils import timezone
 from django.urls import reverse
 from django.db.models import Sum, Count, Q
-from decimal import Decimal
+from decimal import Decimal,InvalidOperation
 from .models import (
     Wallet, Transaction, Investment, InvestmentUnit,
     Payout, RedemptionRequest
@@ -131,12 +131,18 @@ class TransactionInline(admin.TabularInline):
         """Display amount with currency"""
         color = '#28a745' if obj.transaction_type == 'credit' else '#dc3545'
         sign = '+' if obj.transaction_type == 'credit' else '-'
+        try:
+            amount = Decimal(obj.amount)
+        except Exception:
+            return format_html('<span style="color:#dc3545;">Invalid</span>')
+
         return format_html(
             '<span style="color: {}; font-weight: bold;">{} ₹{:,.2f}</span>',
             color,
             sign,
-            obj.amount
+            amount
         )
+
     amount_display.short_description = 'Amount'
 
     def has_add_permission(self, request, obj=None):
@@ -222,14 +228,16 @@ class WalletAdmin(admin.ModelAdmin):
         """Display balance with currency formatting"""
         return format_html(
             '<strong style="color: #007bff; font-size: 14px;">₹ {:,.2f}</strong>',
-            obj.balance
+            Decimal(obj.balance)
         )
+
     balance_display.short_description = 'Available Balance'
     balance_display.admin_order_field = 'balance'
 
     def ledger_balance_display(self, obj):
         """Display ledger balance"""
-        return format_html('₹ {:,.2f}', obj.ledger_balance)
+        return format_html('₹ {:,.2f}', Decimal(obj.ledger_balance))
+
     ledger_balance_display.short_description = 'Ledger Balance'
     ledger_balance_display.admin_order_field = 'ledger_balance'
 
@@ -438,12 +446,18 @@ class TransactionAdmin(admin.ModelAdmin):
         """Display amount with currency"""
         color = '#28a745' if obj.transaction_type == 'credit' else '#dc3545'
         sign = '+' if obj.transaction_type == 'credit' else '-'
+        try:
+            amount = Decimal(obj.amount)
+        except Exception:
+            return format_html('<span style="color:#dc3545;">Invalid</span>')
+
         return format_html(
             '<strong style="color: {}; font-size: 13px;">{} ₹ {:,.2f}</strong>',
             color,
             sign,
-            obj.amount
+            amount
         )
+
     amount_display.short_description = 'Amount'
     amount_display.admin_order_field = 'amount'
 
@@ -451,9 +465,10 @@ class TransactionAdmin(admin.ModelAdmin):
         """Show balance before and after"""
         return format_html(
             '₹{:,.2f} → ₹{:,.2f}',
-            obj.balance_before,
-            obj.balance_after
+            Decimal(obj.balance_before),
+            Decimal(obj.balance_after)
         )
+
     balance_change.short_description = 'Balance Change'
 
     def status_badge(self, obj):
@@ -700,10 +715,18 @@ class InvestmentAdmin(admin.ModelAdmin):
 
     def amount_display(self, obj):
         """Display investment amount"""
+        try:
+            amount = Decimal(obj.amount)
+        except Exception:
+            return format_html(
+                '<span style="color:#dc3545;">Invalid amount</span>'
+            )
+
         return format_html(
             '<strong style="color: #007bff;">₹ {:,.2f}</strong>',
-            obj.amount
+            amount
         )
+
     amount_display.short_description = 'Investment Amount'
     amount_display.admin_order_field = 'amount'
 
@@ -957,8 +980,9 @@ class PayoutAdmin(admin.ModelAdmin):
         """Display payout amount"""
         return format_html(
             '<strong style="color: #28a745; font-size: 13px;">₹ {:,.2f}</strong>',
-            obj.amount
+            Decimal(obj.amount)
         )
+
     amount_display.short_description = 'Amount'
     amount_display.admin_order_field = 'amount'
 
@@ -1149,14 +1173,16 @@ class RedemptionRequestAdmin(admin.ModelAdmin):
         """Display requested amount"""
         html = format_html(
             '<strong style="color: #007bff;">₹ {:,.2f}</strong>',
-            obj.requested_amount
+            Decimal(obj.requested_amount)
         )
+
 
         if obj.penalty_amount > 0:
             html += format_html(
                 '<br><small style="color: #dc3545;">Penalty: ₹{:,.2f}</small>',
-                obj.penalty_amount
+                Decimal(obj.penalty_amount)
             )
+
 
         return html
     requested_amount_display.short_description = 'Requested Amount'

@@ -135,6 +135,18 @@ class PermissionService:
         )
     
     @staticmethod
+    def is_relationship_manager(user):
+        """
+        Check if user is relationship manager
+        """
+        return (
+            user.is_authenticated and
+            user.role and
+            user.role.slug == 'relationship_manager'
+        )
+
+    
+    @staticmethod
     def is_channel_partner(user):
         """
         Check if user is channel partner

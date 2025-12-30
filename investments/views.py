@@ -9,6 +9,22 @@ from decimal import Decimal  # ←
 from .services.investment_service import InvestmentService
 from rest_framework.decorators import api_view, permission_classes
 
+import re
+
+def safe_float(value):
+    """
+    Safely convert values like:
+    '20 x', '15%', None, '', 'N/A' → float
+    """
+    try:
+        if value is None:
+            return 0.0
+        matches = re.findall(r"[-+]?\d*\.?\d+", str(value))
+        return float(matches[0]) if matches else 0.0
+    except Exception:
+        return 0.0
+
+
 
 class CreateWalletView(APIView):
     """
@@ -160,6 +176,12 @@ class CreateInvestmentView(APIView):
         
         try:
             logger.info(f"✅ Serializer valid, creating investment...")
+
+            logger.info(f"📦 VALIDATED DATA:")
+            logger.info(f"   amount: {serializer.validated_data.get('amount')}")
+            logger.info(f"   commitment_amount: {serializer.validated_data.get('commitment_amount')}")
+            logger.info(f"   payment_due_date: {serializer.validated_data.get('payment_due_date')}")
+            logger.info(f"   is_partial_payment: {serializer.validated_data.get('is_partial_payment')}")
             
             # ============================================
             # 🆕 PREPARE PAYMENT DATA FROM VALIDATED DATA
@@ -191,12 +213,23 @@ class CreateInvestmentView(APIView):
                 amount=serializer.validated_data['amount'],
                 units_count=serializer.validated_data['units_count'],
                 referral_code=serializer.validated_data.get('referral_code'),
-                payment_data=payment_data  # 🆕 PASS PAYMENT DATA
+                payment_data=payment_data , # 🆕 PASS PAYMENT DATA
+
+                commitment_amount=serializer.validated_data.get('commitment_amount'),
+                payment_due_date=serializer.validated_data.get('payment_due_date'),
             )
             
+            # logger.info(f"✅ Investment created: {investment.investment_id}")
+            # logger.info(f"   Status: {investment.status}")
+            # logger.info(f"   Payment status: {investment.payment_status}")
             logger.info(f"✅ Investment created: {investment.investment_id}")
             logger.info(f"   Status: {investment.status}")
             logger.info(f"   Payment status: {investment.payment_status}")
+            logger.info(f"   Is partial: {investment.is_partial_payment}")
+            logger.info(f"   Commitment: ₹{investment.minimum_required_amount}")
+            logger.info(f"   Paid: ₹{investment.amount}")
+            logger.info(f"   Due: ₹{investment.due_amount}")
+            logger.info(f"   Due date: {investment.payment_due_date}")
             
             # Serialize the response
             investment_data = InvestmentSerializer(investment, context={'request': request}).data
@@ -319,10 +352,15 @@ class PortfolioAnalyticsView(APIView):
     
     def get(self, request):
         # Get user's approved investments
+        # investments = Investment.objects.filter(
+        #     customer=request.user,
+        #     status='approved'
+        # ).select_related('property')
         investments = Investment.objects.filter(
             customer=request.user,
-            status='approved'
+            status__in=['approved', 'pending_payment']
         ).select_related('property')
+
         
         if not investments.exists():
             # NO INVESTMENTS - Return demo/sample data
@@ -417,12 +455,21 @@ class PortfolioAnalyticsView(APIView):
                 {'month': 'Aug 2024', 'value': 5850000},
                 {'month': 'Sep 2024', 'value': 5925000}
             ],
+            # 'payout_history': [
+            #     {'quarter': 'Q1 2024', 'amount': 75000, 'type': 'actual'},
+            #     {'quarter': 'Q2 2024', 'amount': 85000, 'type': 'actual'},
+            #     {'quarter': 'Q3 2024', 'amount': 95000, 'type': 'actual'},
+            #     {'quarter': 'Q4 2024', 'amount': 105000, 'type': 'projected'},
+            #     {'quarter': 'Q1 2025', 'amount': 120000, 'type': 'projected'}
+            # ],
+            # Payout history with PAID and DUE amounts separated
+
             'payout_history': [
-                {'quarter': 'Q1 2024', 'amount': 75000, 'type': 'actual'},
-                {'quarter': 'Q2 2024', 'amount': 85000, 'type': 'actual'},
-                {'quarter': 'Q3 2024', 'amount': 95000, 'type': 'actual'},
-                {'quarter': 'Q4 2024', 'amount': 105000, 'type': 'projected'},
-                {'quarter': 'Q1 2025', 'amount': 120000, 'type': 'projected'}
+                {'quarter': 'Q1 2024', 'paid_amount': 75000, 'due_amount': 0, 'type': 'actual'},
+                {'quarter': 'Q2 2024', 'paid_amount': 85000, 'due_amount': 0, 'type': 'actual'},
+                {'quarter': 'Q3 2024', 'paid_amount': 95000, 'due_amount': 0, 'type': 'actual'},
+                {'quarter': 'Q4 2024', 'paid_amount': 0, 'due_amount': 105000, 'type': 'projected'},
+                {'quarter': 'Q1 2025', 'paid_amount': 0, 'due_amount': 120000, 'type': 'projected'}
             ],
             'property_types': [
                 {'type': 'Residential', 'value': 60, 'color': '#10B981'},
@@ -460,9 +507,27 @@ class PortfolioAnalyticsView(APIView):
         
         # ROI breakdown (average from properties)
         active_investments = [inv for inv in investments if inv.property]
-        avg_yield = sum(float(inv.property.gross_yield or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
-        avg_gain = sum(float(inv.property.potential_gain or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
-        avg_irr = sum(float(inv.property.expected_return_percentage or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
+        # avg_yield = sum(float(inv.property.gross_yield or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
+        # avg_gain = sum(float(inv.property.potential_gain or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
+        # avg_irr = sum(float(inv.property.expected_return_percentage or 0) for inv in active_investments) / len(active_investments) if active_investments else 0
+        avg_yield = (
+            sum(safe_float(inv.property.gross_yield) for inv in active_investments)
+            / len(active_investments)
+            if active_investments else 0
+        )
+
+        avg_gain = (
+            sum(safe_float(inv.property.potential_gain) for inv in active_investments)
+            / len(active_investments)
+            if active_investments else 0
+        )
+
+        avg_irr = (
+            sum(safe_float(inv.property.expected_return_percentage) for inv in active_investments)
+            / len(active_investments)
+            if active_investments else 0
+        )
+
         
         roi_breakdown = [
             {'name': 'Rental Yield', 'value': round(avg_yield, 2), 'color': '#10B981'},
@@ -480,13 +545,36 @@ class PortfolioAnalyticsView(APIView):
             })
         
         # Payout history (mock data - implement real payout tracking later)
-        payout_history = [
-            {'quarter': 'Q1 2024', 'amount': round(total_returns * 0.2, 2), 'type': 'actual'},
-            {'quarter': 'Q2 2024', 'amount': round(total_returns * 0.25, 2), 'type': 'actual'},
-            {'quarter': 'Q3 2024', 'amount': round(total_returns * 0.3, 2), 'type': 'actual'},
-            {'quarter': 'Q4 2024', 'amount': round(total_returns * 0.15, 2), 'type': 'projected'},
-            {'quarter': 'Q1 2025', 'amount': round(total_returns * 0.1, 2), 'type': 'projected'}
-        ]
+        # payout_history = [
+        #     {'quarter': 'Q1 2024', 'amount': round(total_returns * 0.2, 2), 'type': 'actual'},
+        #     {'quarter': 'Q2 2024', 'amount': round(total_returns * 0.25, 2), 'type': 'actual'},
+        #     {'quarter': 'Q3 2024', 'amount': round(total_returns * 0.3, 2), 'type': 'actual'},
+        #     {'quarter': 'Q4 2024', 'amount': round(total_returns * 0.15, 2), 'type': 'projected'},
+        #     {'quarter': 'Q1 2025', 'amount': round(total_returns * 0.1, 2), 'type': 'projected'}
+        # ]
+        # In views.py - PortfolioAnalyticsView._get_personal_data method
+
+        # FOR _get_personal_data() method:
+        # Calculate actual payouts from investments
+        def calculate_payout_history(investments, total_returns):
+            """Calculate quarterly payout history from actual investments"""
+            # Get actual paid amounts from approved investments
+            paid_total = sum(float(inv.amount) for inv in investments if inv.status == 'approved')
+            
+            # Get due amounts from pending investments
+            due_total = sum(float(inv.due_amount or 0) for inv in investments if inv.is_partial_payment)
+            
+            # Distribute across quarters (example logic - adjust as needed)
+            return [
+                {'quarter': 'Q1 2024', 'paid_amount': round(paid_total * 0.2, 2), 'due_amount': 0},
+                {'quarter': 'Q2 2024', 'paid_amount': round(paid_total * 0.3, 2), 'due_amount': 0},
+                {'quarter': 'Q3 2024', 'paid_amount': round(paid_total * 0.5, 2), 'due_amount': 0},
+                {'quarter': 'Q4 2024', 'paid_amount': 0, 'due_amount': round(due_total * 0.6, 2)},
+                {'quarter': 'Q1 2025', 'paid_amount': 0, 'due_amount': round(due_total * 0.4, 2)}
+            ]
+
+        # Then use it:
+        payout_history = calculate_payout_history(investments, total_returns)
         
         # Property types distribution
         property_types_count = {}
@@ -529,7 +617,9 @@ class PortfolioAnalyticsView(APIView):
         entry_yield = str(round(avg_yield, 1))
         
         # Projected IRR range - based on property IRR values
-        irr_values = [float(inv.property.expected_return_percentage or 0) for inv in active_investments]
+        # irr_values = [float(inv.property.expected_return_percentage or 0) for inv in active_investments]
+        irr_values = [safe_float(inv.property.expected_return_percentage) for inv in active_investments]
+
         if irr_values:
             min_irr = round(min(irr_values), 1)
             max_irr = round(max(irr_values), 1)
@@ -629,3 +719,202 @@ def check_cp_relation(request):
         'success': True,
         'has_cp_relation': False
     }, status=status.HTTP_200_OK)
+
+
+# from rest_framework.views import APIView
+# from rest_framework.response import Response
+# from rest_framework import status
+# from rest_framework.permissions import IsAuthenticated
+from django.http import HttpResponse
+from .models import Investment
+from .serializers import InvestmentSerializer
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class InvestmentReceiptsView(APIView):
+    """
+    GET /api/wallet/investments/receipts/
+    Get all approved investments as receipts
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        try:
+            # Get only approved investments (these have receipts)
+            receipts = Investment.objects.filter(
+                customer=request.user,
+                status='approved',
+                is_deleted=False
+            ).select_related('property').order_by('-approved_at')
+            
+            # Use the same serializer but add receipt-specific fields
+            serializer = InvestmentSerializer(
+                receipts, 
+                many=True, 
+                context={'request': request}
+            )
+            
+            return Response({
+                'success': True,
+                'data': serializer.data,
+                'count': receipts.count()
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            logger.error(f"❌ Error fetching receipts: {str(e)}")
+            return Response({
+                'success': False,
+                'message': f'Failed to fetch receipts: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class DownloadReceiptView(APIView):
+    """
+    GET /api/wallet/investments/{investment_id}/receipt/download/
+    Download receipt PDF for approved investment
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request, investment_id):
+        try:
+            investment = Investment.objects.select_related('property').get(
+                id=investment_id,
+                customer=request.user,
+                status='approved',  # Only approved investments have receipts
+                is_deleted=False
+            )
+            
+            # Generate PDF receipt
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib import colors
+            from reportlab.lib.units import inch
+            from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+            from io import BytesIO
+            from datetime import datetime
+            
+            buffer = BytesIO()
+            doc = SimpleDocTemplate(buffer, pagesize=A4)
+            elements = []
+            styles = getSampleStyleSheet()
+            
+            # Title
+            title_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading1'],
+                fontSize=24,
+                textColor=colors.HexColor('#1a365d'),
+                spaceAfter=30,
+                alignment=TA_CENTER
+            )
+            
+            elements.append(Paragraph("INVESTMENT RECEIPT", title_style))
+            elements.append(Spacer(1, 0.5*inch))
+            
+            # Receipt details
+            receipt_data = [
+                ['Receipt Number:', investment.investment_id],
+                ['Date:', investment.approved_at.strftime('%B %d, %Y') if investment.approved_at else 'N/A'],
+                ['Status:', 'APPROVED'],
+                ['', ''],
+                ['Customer Details:', ''],
+                ['Name:', investment.customer.get_full_name() or investment.customer.username],
+                ['Email:', investment.customer.email],
+                ['Phone:', investment.customer.phone],
+                ['', ''],
+                ['Property Details:', ''],
+                ['Property Name:', investment.property.name],
+                ['Location:', f"{investment.property.city}, {investment.property.state}"],
+                ['', ''],
+                ['Investment Details:', ''],
+                ['Amount Paid:', f"₹{investment.amount:,.2f}"],
+                ['Shares Purchased:', str(investment.units_purchased)],
+                ['Price per Share:', f"₹{investment.price_per_unit_at_investment:,.2f}"],
+                ['Payment Method:', investment.get_payment_method_display() if investment.payment_method else 'N/A'],
+                ['Transaction ID:', investment.transaction_no or 'N/A'],
+                ['Investment Date:', investment.investment_date.strftime('%B %d, %Y')],
+            ]
+            
+            table = Table(receipt_data, colWidths=[2.5*inch, 4*inch])
+            table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (0, -1), 'RIGHT'),
+                ('ALIGN', (1, 0), (1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ]))
+            
+            elements.append(table)
+            elements.append(Spacer(1, 0.5*inch))
+            
+            # Footer
+            footer_style = ParagraphStyle(
+                'Footer',
+                parent=styles['Normal'],
+                fontSize=8,
+                textColor=colors.grey,
+                alignment=TA_CENTER
+            )
+            
+            elements.append(Paragraph(
+                f"Generated on {datetime.now().strftime('%B %d, %Y at %I:%M %p')}",
+                footer_style
+            ))
+            
+            doc.build(elements)
+            
+            # Return PDF
+            buffer.seek(0)
+            response = HttpResponse(buffer, content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="receipt-{investment.investment_id}.pdf"'
+            
+            return response
+            
+        except Investment.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Receipt not found or not available'
+            }, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            logger.error(f"❌ Error generating receipt: {str(e)}")
+            return Response({
+                'success': False,
+                'message': f'Failed to generate receipt: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ReceiptDetailView(APIView):
+    """
+    GET /api/wallet/investments/{investment_id}/receipt/
+    Get receipt details (same as investment detail but for approved only)
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request, investment_id):
+        try:
+            investment = Investment.objects.select_related('property').get(
+                id=investment_id,
+                customer=request.user,
+                status='approved',
+                is_deleted=False
+            )
+            
+            serializer = InvestmentSerializer(
+                investment, 
+                context={'request': request}
+            )
+            
+            return Response({
+                'success': True,
+                'data': serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Investment.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Receipt not found'
+            }, status=status.HTTP_404_NOT_FOUND)

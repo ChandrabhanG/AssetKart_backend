@@ -58,6 +58,17 @@ class User(AbstractUser, TimestampedModel):
         help_text="User's role in AssetKart"
     )
 
+        # 🆕 ADD THIS: RM Assignment for customers
+    assigned_rm = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='managed_customers',
+        limit_choices_to={'role__slug': 'relationship_manager'},
+        help_text="Relationship Manager assigned to this customer"
+    )
+
     # Personal details
     date_of_birth = models.DateField(null=True, blank=True)
     gender = models.CharField(
@@ -200,7 +211,7 @@ class User(AbstractUser, TimestampedModel):
 class Role(TimestampedModel):
     """
     Global roles for AssetKart
-    Examples: admin, developer, channel_partner, customer
+    Examples: admin, developer, channel_partner, customer,RM
     """
 
     # Role identification
